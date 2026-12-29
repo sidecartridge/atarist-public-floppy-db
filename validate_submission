@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""
+Read the Filename, Name and Category fields from a pull request description and check them.
+
+The description comes in the PR_BODY environment variable. The accepted values are written to
+GITHUB_OUTPUT. The workflows must use only these values, and always through environment variables.
+"""
+
+import os
+import re
+import sys
+
+RULES = {
+    # Starts with a letter or a digit: the first character selects the index file of the database.
+    "Name": (r"[A-Za-z0-9][A-Za-z0-9 .,:!?#&'()+/_-]{0,99}",
+             "up to 100 characters, starting with a letter or a digit. "
+             "Letters, digits, spaces and . , : ! ? # & ' ( ) + / _ - are allowed"),
+    "Filename": (r"[A-Za-z0-9_][A-Za-z0-9._-]{0,95}\.(?:st|ST)",
+                 "letters, digits, dots, hyphens and underscores only, ending in .st or .ST"),
+    "Category": (r"[A-Z0-9_]{2,30}", "a single word in uppercase, such as HOMEBREW_GAMES"),
+}
+
+
+def parse(body):
+    """Return the fields, or None when the description is not a floppy submission."""
+    fields = {}
+    for key in RULES:
+        match = re.search(rf"^{key}:[ \t]*(.*)$", body.replace("\r", ""), re.MULTILINE)
+        if match and match.group(1).strip():
+            fields[key] = match.group(1).strip()
+    if not fields:
+        return None
+    missing = [key for key in RULES if key not in fields]
+    if missing:
+        raise ValueError("Incomplete floppy submission. Missing: " + ", ".join(missing))
+    for key, (pattern, help_text) in RULES.items():
+        if not re.fullmatch(pattern, fields[key]):
+            raise ValueError(f"The {key} field is not valid. Use {help_text}.")
+    return fields
+
+
+def check_file(filename):
+    """The image must be a regular file in the root folder, not a link to another file."""
+    if os.path.islink(filename) or not os.path.isfile(filename):
+        raise ValueError("The file in the Filename field is not in the root folder of the repository.")
+
+
+def main():
+    try:
+        fields = parse(os.environ.get("PR_BODY", ""))
+        if fields:
+            check_file(fields["Filename"])
+    except ValueError as error:
+        print(f"Error: {error}")
+        sys.exit(1)
+    lines = [f"is_floppy={'true' if fields else 'false'}"]
+    if fields:
+        lines += [f"filename={fields['Filename']}", f"title={fields['Name']}", f"category={fields['Category']}"]
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        output.write("\n".join(lines) + "\n")
+    print("\n".join(lines))
+
+
+if __name__ == "__main__":
+    main()
