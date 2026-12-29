@@ -25,7 +25,7 @@ Send only disks that you made, or that you have the author's permission to publi
 
 The category is one of these: `HOMEBREW_GAMES`, `AI_GAMES` (games made mostly with AI tools), `GAMES`, `DEMOS`, `INTROS`, `MUSIC` or `GRAPHICS`.
 
-If you know Git, you can also open a pull request yourself, as explained below. It must add only `.ST` files and change nothing else. For several disks, repeat the `Filename`, `Name` and `Category` lines for each one.
+If you know Git, you can also open a pull request yourself, as explained below. It must add only `.ST` files and change nothing else. For several disks, repeat the `Filename`, `Name`, `Description` and `Category` lines for each one.
 
 ## How to create a Pull Request (PR) from the GitHub website
 
@@ -48,7 +48,7 @@ First, you need to have a GitHub account. If you don't have one, you can create 
 8. On the next page, **edit the description in the following fields**:
     - Filename: Enter the exact filename of the Floppy image file you uploaded. Please match the case and extension of the file. Only .ST files are allowed.
     - Name: Enter the name of the Floppy Image in human readable format. It must be short and descriptive.
-    - Description: Enter a brief description of the Floppy Image.
+    - Description: Describe the program in one or two sentences, in one line. For a menu disk, write a sentence for each program.
     - Category: Enter one of the categories above, in uppercase.
 
 9. Click on the "Create pull request" button.

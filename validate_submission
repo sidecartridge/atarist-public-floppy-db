@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """
-Read the Filename, Name and Category fields of each disk from a pull request description and check them.
+Read the Filename, Name, Description and Category fields of each disk from a pull request text and check them.
 
-The description comes in the PR_BODY environment variable. The accepted values are written to the
+The text comes in the PR_BODY environment variable. The accepted values are written to the
 file in DISKS_FILE: one line for each disk, with the filename, the name and the category separated
-by tabs. The workflows must use only these values, and always through variables.
+by tabs. The Description is only checked: another project reads it from the pull request.
+The workflows must use only these values, and always through variables.
 """
 
 import os
@@ -21,24 +22,32 @@ RULES = {
     "Category": (r"[A-Z0-9_]{2,30}", "a single word in uppercase, such as HOMEBREW_GAMES"),
 }
 
+FIELDS = ("Filename", "Name", "Description", "Category")
+
+# The text of the template, for people to replace.
+SAMPLE_DESCRIPTION = "A short description of the Floppy Image and what it is about."
+
 
 def parse(body):
     """Return a list with the fields of each disk. It is empty when this is not a floppy submission."""
     disks = [{}]
-    for key, value in re.findall(rf"^({'|'.join(RULES)}):[ \t]*(.*)$", body.replace("\r", ""), re.MULTILINE):
+    for key, value in re.findall(rf"^({'|'.join(FIELDS)}):[ \t]*(.*)$", body.replace("\r", ""), re.MULTILINE):
         if key in disks[-1]:  # A repeated field starts the next disk.
             disks.append({})
         disks[-1][key] = value.strip()
-    if not any(value for disk in disks for value in disk.values()):
+    if not any(disk.get(key) for disk in disks for key in RULES):
         return []
     for number, disk in enumerate(disks, 1):
         where = f"Disk {number}: " if len(disks) > 1 else ""
-        missing = [key for key in RULES if not disk.get(key)]
+        missing = [key for key in FIELDS if not disk.get(key)]
         if missing:
-            raise ValueError(f"{where}Incomplete floppy submission. Missing: " + ", ".join(missing))
+            hint = ". A repeated field starts a new disk: write each field once for each disk." if where else ""
+            raise ValueError(f"{where}Incomplete floppy submission. Missing: " + ", ".join(missing) + hint)
         for key, (pattern, help_text) in RULES.items():
             if not re.fullmatch(pattern, disk[key]):
                 raise ValueError(f"{where}The {key} field is not valid. Use {help_text}.")
+        if disk["Description"].lower() == SAMPLE_DESCRIPTION.lower():
+            raise ValueError(f"{where}The Description field still has the text of the template. Describe the program.")
     names = set()
     for disk in disks:
         if disk["Filename"].lower() in names:

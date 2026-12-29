@@ -10,7 +10,7 @@ There is no build or lint. The scripts are Python 3 without an extension (only d
 
 ## Pipeline (both workflows and all four scripts)
 
-`validate_submission` reads the PR body: one block of `Filename:`, `Name:` and `Category:` lines per disk, where a repeated field starts the next disk. It holds the rules for the three fields. With none of the fields, the PR is a maintenance PR (`is_floppy=false`) and all processing is skipped; with only some, it fails. So a code or docs PR body must not contain lines that start with those field names.
+`validate_submission` reads the PR body: one block of `Filename:`, `Name:`, `Description:` and `Category:` lines per disk, where a repeated field starts the next disk. It holds the rules for the fields. `Description:` is required but not stored: another project reads it from the PR. With none of the other three fields, the PR is a maintenance PR (`is_floppy=false`) and all processing is skipped; with only some, it fails. So a code or docs PR body must not contain lines that start with those three names.
 
 1. **`process_pr.yml`** (on PR open/edit/push): for floppy PRs, checks the fields, that the PR adds exactly the listed images and changes nothing else, and that no published image uses the name. Nothing is uploaded.
 2. **`post-merge.yml`** (on push to `main`, or by hand with a merged PR's number): runs only for merge commits, one run at a time (`concurrency` with `queue: max`), and works on the latest `main`. It looks up the PR, repeats the checks for every disk (a run by hand does not check which files the PR changed), and only then writes to S3:

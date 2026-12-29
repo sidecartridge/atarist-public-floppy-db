@@ -233,7 +233,8 @@ class DatabaseTest(ScriptTest):
 
 class ValidateSubmissionTest(ScriptTest):
     def validate(self, **changes):
-        fields = {"Filename": "NEW.st", "Name": "New Game", "Category": "GAMES", **changes}
+        fields = {"Filename": "NEW.st", "Name": "New Game", "Description": "A game: 100% $new; `é`", "Category": "GAMES",
+                  **changes}
         body = "\r\n\r\n".join(f"{key}: {value}" for key, value in fields.items())
         return self.validate_body(body)
 
@@ -252,24 +253,50 @@ class ValidateSubmissionTest(ScriptTest):
     def test_several_disks(self):
         self.write("ONE.st", b"1")
         self.write("TWO.st", b"2")
-        one, two = "Filename: ONE.st\nName: One\nCategory: GAMES\n", "Filename: TWO.st\nName: Two\nCategory: DEMOS\n"
+        one, two = "Filename: ONE.st\nName: One\nDescription: 1\nCategory: GAMES\n", \
+            "Filename: TWO.st\nName: Two\nDescription: 2\nCategory: DEMOS\n"
         self.assertEqual(self.validate_body(one + "Text\n" + two),
                          (0, "is_floppy=true\n", "ONE.st\tOne\tGAMES\nTWO.st\tTwo\tDEMOS\n"))
-        for body in (one + two.replace("TWO.st", "NONE.st"), one + "Name: Two\nCategory: DEMOS\n",
-                     "Filename: ONE.st\nName: One\n" + two, one + two.replace("DEMOS", ""), one + one,
+        for body in (one + two.replace("TWO.st", "NONE.st"), one + "Name: Two\nDescription: 2\nCategory: DEMOS\n",
+                     "Filename: ONE.st\nName: One\nDescription: 1\n" + two,
+                     one.replace("Description: 1\n", "") + two, one + two.replace("Description: 2\n", ""), one + two.replace("DEMOS", ""), one + one,
                      one + two.replace("TWO.st", "one.ST")):
             with self.subTest(body=body):
                 self.assertEqual(self.validate_body(body), (1, "", ""))
 
     def test_messages_say_which_disk(self):
-        one, two = "Filename: ONE.st\nName: One\nCategory: GAMES\n", "Filename: one.ST\nName: Two\nCategory: DEMOS\n"
-        for body, text in ((one + two, "one.ST"), (one + two.replace("DEMOS", "demos"), "Disk 2:")):
+        one, two = "Filename: ONE.st\nName: One\nDescription: 1\nCategory: GAMES\n", \
+            "Filename: one.ST\nName: Two\nDescription: 2\nCategory: DEMOS\n"
+        for body, text in ((one + two, "one.ST"), (one + two.replace("DEMOS", "demos"), "Disk 2:"),
+                           (one + two.replace("Description: 2\n", ""), "Disk 2: Incomplete floppy submission. Missing: Description"),
+                           (one + two.replace(": 2", ": A short description of the Floppy Image and what it is about."),
+                            "Disk 2: The Description field"),
+                           (one.replace("Category", "Description: 1b\nCategory"), "A repeated field starts a new disk")):
             with self.subTest(text):
                 _, out, _ = self.run_script("validate_submission", env={"PR_BODY": body})
                 self.assertIn(text, out)
 
     def test_not_a_submission(self):
-        self.assertEqual(self.validate_body("Only text"), (0, "is_floppy=false\n", ""))
+        for body in ("Only text", "Description: of a change in the code", "Filename:\nName:\nDescription: x\nCategory:"):
+            with self.subTest(body=body):
+                self.assertEqual(self.validate_body(body), (0, "is_floppy=false\n", ""))
+
+    def test_description_is_only_checked(self):
+        self.write("NEW.st", b"new")
+        text = "::error::secret ##[error]secret $(id) " + "secret " * 500
+        body = f"Filename: NEW.st\nName: New Game\nDescription: {text}\nCategory: GAMES"
+        self.assertEqual(self.validate_body(body), (0, "is_floppy=true\n", "NEW.st\tNew Game\tGAMES\n"))
+        _, out, err = self.run_script("validate_submission",
+                                      env={"PR_BODY": body, "GITHUB_OUTPUT": "output", "DISKS_FILE": "disks"})
+        self.assertNotIn("secret", out + err)
+
+    def test_sample_description_of_the_template_is_refused(self):
+        self.write("NEW.st", b"new")
+        with open(os.path.join(ROOT, "pull_request_template.md"), encoding="utf-8") as f:
+            sample = next(line.partition(":")[2].strip() for line in f if line.startswith("Description:"))
+        for text in (sample, sample.upper(), "", "  "):
+            with self.subTest(text=text):
+                self.assertEqual(self.validate(Description=text), (1, "", ""))
 
     def test_refused(self):
         self.write("NEW.st", b"new")
