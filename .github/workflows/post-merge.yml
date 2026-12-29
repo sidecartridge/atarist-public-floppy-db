@@ -121,12 +121,14 @@ jobs:
           FILENAME: ${{ steps.submission.outputs.filename }}
         run: |
           # The name of the stored image: this file, or the one already stored with the same content.
-          STORED="$(python3 ./calc_crc32 "$FILENAME")"
+          RESULT="$(python3 ./calc_crc32 "$FILENAME")"
+          STORED="${RESULT#* }"
           if ! [[ "$STORED" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]]; then
             echo "Error: unexpected name in images_crc32.csv."
             exit 1
           fi
           echo "stored=$STORED" >> "$GITHUB_OUTPUT"
+          echo "state=${RESULT%% *}" >> "$GITHUB_OUTPUT"
 
       - name: Update the database
         if: steps.submission.outputs.is_floppy == 'true'
@@ -139,7 +141,7 @@ jobs:
         run: python3 ./append_floppy "$TITLE" "$STORED" "$CATEGORY"
 
       - name: Upload the image if it does not exist
-        if: steps.submission.outputs.is_floppy == 'true' && steps.crc32.outputs.stored == steps.submission.outputs.filename
+        if: steps.submission.outputs.is_floppy == 'true' && steps.crc32.outputs.state == 'new'
         env:
           FILENAME: ${{ steps.submission.outputs.filename }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}

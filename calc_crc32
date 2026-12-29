@@ -24,6 +24,7 @@ def check_and_update_crc32(image_path, csv_file="images_crc32.csv"):
     """
     Check if the CRC32 of an image exists in the CSV file. If not, add it.
     Returns the name of the existing image if found, otherwise an empty string.
+    Raises ValueError, and changes nothing, if another image already uses the name.
     """
     image_crc32 = calculate_crc32(image_path)
     image_crc32_hex = f"{image_crc32:08X}"
@@ -37,6 +38,12 @@ def check_and_update_crc32(image_path, csv_file="images_crc32.csv"):
             for row in reader:
                 if len(row) >= 2:
                     entries.append(row)
+                    # The upload would replace the stored image, which devices already use.
+                    if row[0].lower() == image_path.lower() and row[1] != image_crc32_hex:
+                        raise ValueError(
+                            f"The name {row[0]} is already used by another image. "
+                            "Send this one with a new name, also if it is a new version."
+                        )
                     if row[1] == image_crc32_hex:
                         existing_image_name = row[0]
 
@@ -65,13 +72,18 @@ if __name__ == "__main__":
 
     # Check if the file exists
     if not os.path.isfile(image_path):
-        print(f"Error: File not found: {image_path}")
+        print(f"Error: File not found: {image_path}", file=sys.stderr)
         sys.exit(1)
 
     # Check the CRC32 and update the CSV
-    result = check_and_update_crc32(image_path)
+    try:
+        result = check_and_update_crc32(image_path)
+    except ValueError as error:
+        print(f"Error: {error}", file=sys.stderr)
+        sys.exit(1)
+    # "new" or "stored", and the name of the image in the database
     if result:
-        print(result)
+        print(f"stored {result}")
     else:
-        print(image_path)
+        print(f"new {image_path}")
 

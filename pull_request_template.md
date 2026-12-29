@@ -22,6 +22,7 @@ Category: A single word describing the category. Recommended values are `DEMOS`,
   - Please include the **binary file** with the floppy image in the **root folder** of the repository in your pull request.
   - The filename must **match exactly** (case-sensitive) the name specified in the **Filename** field above.
   - The file name must not contain the following characters: `!@#$%^&*()+=[]{}|;:'",<>/?` and spaces. Use `-` or `_` instead.
+  - The file name must not be in use by another image, ignoring upper and lower case. Send a new version of a published image with a new name, such as `MYGAME-V2.st`.
 
 - **Fill Out the Fields**:
   - Please fill out the **Name** and **Category** fields above. The texts are there as placeholders.
