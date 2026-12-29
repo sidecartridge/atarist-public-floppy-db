@@ -35,5 +35,12 @@ jobs:
             exit 1
           fi
 
+      # This also adds the image to images_crc32.csv, but only in this temporary copy.
+      - name: Check that no other image uses the name
+        if: steps.submission.outputs.is_floppy == 'true'
+        env:
+          FILENAME: ${{ steps.submission.outputs.filename }}
+        run: python3 ./calc_crc32 "$FILENAME"
+
       - name: Result
         run: echo "All validations passed. Now wait for the approval of the pull request."
