@@ -17,7 +17,7 @@ Category: A single word describing the category. Recommended values are `DEMOS`,
 ## Submission Guidelines
 
 - **Include the Floppy Image File**:
-  - Please add ONLY one floppy image per pull request.
+  - A pull request can add several floppy images. Repeat the **Filename**, **Name** and **Category** lines for each one, in the same order, and change nothing else.
   - Only .ST files are accepted.
   - Please include the **binary file** with the floppy image in the **root folder** of the repository in your pull request.
   - The filename must **match exactly** (case-sensitive) the name specified in the **Filename** field above.

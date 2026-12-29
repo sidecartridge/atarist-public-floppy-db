@@ -25,7 +25,7 @@ Send only disks that you made, or that you have the author's permission to publi
 
 The category is one of these: `HOMEBREW_GAMES`, `AI_GAMES` (games made mostly with AI tools), `GAMES`, `DEMOS`, `INTROS`, `MUSIC` or `GRAPHICS`.
 
-If you know Git, you can also open a pull request yourself, as explained below. It must add one `.ST` file and change nothing else. If there is more than one disk, create a pull request for each one.
+If you know Git, you can also open a pull request yourself, as explained below. It must add only `.ST` files and change nothing else. For several disks, repeat the `Filename`, `Name` and `Category` lines for each one.
 
 ## How to create a Pull Request (PR) from the GitHub website
 

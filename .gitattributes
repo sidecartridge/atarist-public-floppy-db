@@ -1,0 +1,5 @@
+# Lines added at the end by two merges are both kept, so the workflow can always save its records.
+# If you change or delete the last line of one of them while the workflow runs, check the file: the
+# old line comes back.
+images.log merge=union
+images_crc32.csv merge=union

@@ -16,31 +16,33 @@ jobs:
         with:
           fetch-depth: 2
 
-      # Text from the pull request reaches the scripts only through environment variables,
-      # never inside a "run" or "script" block.
-      - name: Check the fields and the image file
+      # Text from the pull request reaches the scripts only through variables and through the file
+      # that validate_submission writes, never inside a "run" or "script" block.
+      - name: Check the fields and the image files
         id: submission
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
-        run: python3 ./validate_submission
+        run: DISKS_FILE="$RUNNER_TEMP/disks.tsv" python3 ./validate_submission
 
-      - name: Check that only the image is added
+      - name: Check that only the images are added
         if: steps.submission.outputs.is_floppy == 'true'
-        env:
-          FILENAME: ${{ steps.submission.outputs.filename }}
         run: |
-          CHANGED="$(git diff --name-status --no-renames HEAD^1 HEAD)"
-          if [ "$CHANGED" != "$(printf 'A\t%s' "$FILENAME")" ]; then
-            echo "Error: a floppy submission must add the image file and change nothing else."
+          CHANGED="$(git diff --name-status --no-renames HEAD^1 HEAD | LC_ALL=C sort)"
+          EXPECTED="$(awk -F '\t' '{ print "A\t" $1 }' "$RUNNER_TEMP/disks.tsv" | LC_ALL=C sort)"
+          if [ "$CHANGED" != "$EXPECTED" ]; then
+            echo "Error: a floppy submission must add the image files and change nothing else."
+            # The runner would obey a file name that holds "##[command]".
+            printf 'Expected:\n%s\nFound:\n%s\n' "$EXPECTED" "$CHANGED" | sed 's/##\[/# # [/g'
             exit 1
           fi
 
-      # This also adds the image to images_crc32.csv, but only in this temporary copy.
-      - name: Check that no other image uses the name
+      # This also adds the images to images_crc32.csv, but only in this temporary copy.
+      - name: Check that no other image uses the names
         if: steps.submission.outputs.is_floppy == 'true'
-        env:
-          FILENAME: ${{ steps.submission.outputs.filename }}
-        run: python3 ./calc_crc32 "$FILENAME"
+        run: |
+          while IFS=$'\t' read -r FILENAME TITLE CATEGORY; do
+            python3 ./calc_crc32 "$FILENAME"
+          done < "$RUNNER_TEMP/disks.tsv"
 
       - name: Result
         run: echo "All validations passed. Now wait for the approval of the pull request."
