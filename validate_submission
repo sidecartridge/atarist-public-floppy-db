@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-Read the Filename, Name and Category fields from a pull request description and check them.
+Read the Filename, Name and Category fields of each disk from a pull request description and check them.
 
-The description comes in the PR_BODY environment variable. The accepted values are written to
-GITHUB_OUTPUT. The workflows must use only these values, and always through environment variables.
+The description comes in the PR_BODY environment variable. The accepted values are written to the
+file in DISKS_FILE: one line for each disk, with the filename, the name and the category separated
+by tabs. The workflows must use only these values, and always through variables.
 """
 
 import os
@@ -22,43 +23,54 @@ RULES = {
 
 
 def parse(body):
-    """Return the fields, or None when the description is not a floppy submission."""
-    fields = {}
-    for key in RULES:
-        match = re.search(rf"^{key}:[ \t]*(.*)$", body.replace("\r", ""), re.MULTILINE)
-        if match and match.group(1).strip():
-            fields[key] = match.group(1).strip()
-    if not fields:
-        return None
-    missing = [key for key in RULES if key not in fields]
-    if missing:
-        raise ValueError("Incomplete floppy submission. Missing: " + ", ".join(missing))
-    for key, (pattern, help_text) in RULES.items():
-        if not re.fullmatch(pattern, fields[key]):
-            raise ValueError(f"The {key} field is not valid. Use {help_text}.")
-    return fields
+    """Return a list with the fields of each disk. It is empty when this is not a floppy submission."""
+    disks = [{}]
+    for key, value in re.findall(rf"^({'|'.join(RULES)}):[ \t]*(.*)$", body.replace("\r", ""), re.MULTILINE):
+        if key in disks[-1]:  # A repeated field starts the next disk.
+            disks.append({})
+        disks[-1][key] = value.strip()
+    if not any(value for disk in disks for value in disk.values()):
+        return []
+    for number, disk in enumerate(disks, 1):
+        where = f"Disk {number}: " if len(disks) > 1 else ""
+        missing = [key for key in RULES if not disk.get(key)]
+        if missing:
+            raise ValueError(f"{where}Incomplete floppy submission. Missing: " + ", ".join(missing))
+        for key, (pattern, help_text) in RULES.items():
+            if not re.fullmatch(pattern, disk[key]):
+                raise ValueError(f"{where}The {key} field is not valid. Use {help_text}.")
+    names = set()
+    for disk in disks:
+        if disk["Filename"].lower() in names:
+            raise ValueError(f"Two disks have the Filename {disk['Filename']}, ignoring upper and lower case.")
+        names.add(disk["Filename"].lower())
+    return disks
 
 
 def check_file(filename):
     """The image must be a regular file in the root folder, not a link to another file."""
     if os.path.islink(filename) or not os.path.isfile(filename):
-        raise ValueError("The file in the Filename field is not in the root folder of the repository.")
+        raise ValueError(f"The file {filename} is not in the root folder of the repository.")
 
 
 def main():
     try:
-        fields = parse(os.environ.get("PR_BODY", ""))
-        if fields:
-            check_file(fields["Filename"])
+        disks = parse(os.environ.get("PR_BODY", ""))
+        for disk in disks:
+            check_file(disk["Filename"])
     except ValueError as error:
         print(f"Error: {error}")
         sys.exit(1)
-    lines = [f"is_floppy={'true' if fields else 'false'}"]
-    if fields:
-        lines += [f"filename={fields['Filename']}", f"title={fields['Name']}", f"category={fields['Category']}"]
+    if disks:
+        # No accepted value can hold a tab or a line break, so a shell can read this file.
+        with open(os.environ["DISKS_FILE"], "w", encoding="utf-8") as output:
+            for disk in disks:
+                output.write(f"{disk['Filename']}\t{disk['Name']}\t{disk['Category']}\n")
+                print(f"{disk['Filename']}: {disk['Name']} ({disk['Category']})")
+    is_floppy = "true" if disks else "false"
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-        output.write("\n".join(lines) + "\n")
-    print("\n".join(lines))
+        output.write(f"is_floppy={is_floppy}\n")
+    print(f"is_floppy={is_floppy}")
 
 
 if __name__ == "__main__":

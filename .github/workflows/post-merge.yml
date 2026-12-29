@@ -10,6 +10,11 @@ on:
         description: 'Number of an already merged floppy PR to process again'
         required: true
 
+# One run at a time, in order: two runs at once could lose an entry of the database.
+concurrency:
+  group: post-merge
+  queue: max
+
 jobs:
   process_merge:
     runs-on: ubuntu-latest
@@ -21,6 +26,8 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v3
         with:
+          # The latest main, with the records of the runs before this one.
+          ref: main
           fetch-depth: 0
 
       - name: Set up Git Safe Directory
@@ -46,7 +53,7 @@ jobs:
       - name: Check if Latest Commit is a Merge Commit
         id: check_merge
         run: |
-          PARENT_COUNT=$(git show -s --format=%P HEAD | wc -w)
+          PARENT_COUNT=$(git show -s --format=%P "$GITHUB_SHA" | wc -w)
           echo "Parent count: $PARENT_COUNT"
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] || [ "$PARENT_COUNT" -gt 1 ]; then
             echo "is_merge=true" >> $GITHUB_OUTPUT
@@ -54,9 +61,9 @@ jobs:
             echo "is_merge=false" >> $GITHUB_OUTPUT
           fi
 
-      - name: Show HEAD Commit Details
+      - name: Show Commit Details
         run: |
-          git show --no-patch --format=fuller HEAD
+          git show --no-patch --format=fuller "$GITHUB_SHA"
 
       - name: Get Associated Pull Request
         if: steps.check_merge.outputs.is_merge == 'true'
@@ -94,67 +101,85 @@ jobs:
               core.setOutput('pr_body', '');
             }
 
-      # Text from the pull request reaches the scripts only through environment variables,
-      # never inside a "run" or "script" block.
-      - name: Check the fields and the image file
+      # Text from the pull request reaches the scripts only through variables and through the file
+      # that validate_submission writes, never inside a "run" or "script" block.
+      - name: Check the fields and the image files
         if: steps.get_pr.outputs.pr_number != ''
         id: submission
         env:
           PR_BODY: ${{ steps.get_pr.outputs.pr_body }}
-        run: python3 ./validate_submission
+        run: DISKS_FILE="$RUNNER_TEMP/disks.tsv" python3 ./validate_submission
 
-      - name: Check that only the image was added
+      - name: Check that only the images were added
         if: steps.submission.outputs.is_floppy == 'true' && github.event_name == 'push'
-        env:
-          FILENAME: ${{ steps.submission.outputs.filename }}
         run: |
-          CHANGED="$(git diff --name-status --no-renames HEAD^1 HEAD)"
-          if [ "$CHANGED" != "$(printf 'A\t%s' "$FILENAME")" ]; then
-            echo "Error: a floppy submission must add the image file and change nothing else."
+          CHANGED="$(git diff --name-status --no-renames "$GITHUB_SHA^1" "$GITHUB_SHA" | LC_ALL=C sort)"
+          EXPECTED="$(awk -F '\t' '{ print "A\t" $1 }' "$RUNNER_TEMP/disks.tsv" | LC_ALL=C sort)"
+          if [ "$CHANGED" != "$EXPECTED" ]; then
+            echo "Error: a floppy submission must add the image files and change nothing else."
+            # The runner would obey a file name that holds "##[command]".
+            printf 'Expected:\n%s\nFound:\n%s\n' "$EXPECTED" "$CHANGED" | sed 's/##\[/# # [/g'
             exit 1
           fi
 
-      - name: Calculate CRC32 of the floppy image
+      # Every disk is checked here, before anything is written to S3.
+      - name: Calculate CRC32 of the floppy images
         if: steps.submission.outputs.is_floppy == 'true'
-        id: crc32
-        env:
-          FILENAME: ${{ steps.submission.outputs.filename }}
         run: |
-          # The name of the stored image: this file, or the one already stored with the same content.
-          RESULT="$(python3 ./calc_crc32 "$FILENAME")"
-          STORED="${RESULT#* }"
-          if ! [[ "$STORED" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]]; then
-            echo "Error: unexpected name in images_crc32.csv."
-            exit 1
-          fi
-          echo "stored=$STORED" >> "$GITHUB_OUTPUT"
-          echo "state=${RESULT%% *}" >> "$GITHUB_OUTPUT"
+          while IFS=$'\t' read -r FILENAME TITLE CATEGORY; do
+            # The name of the stored image: this file, or the one already stored with the same content.
+            RESULT="$(python3 ./calc_crc32 "$FILENAME")"
+            STATE="${RESULT%% *}"
+            STORED="${RESULT#* }"
+            if ! [[ "$STORED" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]]; then
+              echo "Error: unexpected name in images_crc32.csv."
+              exit 1
+            fi
+            printf '%s\t%s\t%s\t%s\n' "$STATE" "$STORED" "$TITLE" "$CATEGORY" >> "$RUNNER_TEMP/stored.tsv"
+          done < "$RUNNER_TEMP/disks.tsv"
+
+      # Before the database, so that no entry points to an image that is not there.
+      - name: Upload the images that do not exist
+        if: steps.submission.outputs.is_floppy == 'true'
+        env:
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        run: |
+          while IFS=$'\t' read -r STATE STORED TITLE CATEGORY; do
+            if [ "$STATE" = "new" ]; then
+              python3 ./upload_image "$STORED" "MISC"
+            fi
+          done < "$RUNNER_TEMP/stored.tsv"
 
       - name: Update the database
         if: steps.submission.outputs.is_floppy == 'true'
         env:
-          TITLE: ${{ steps.submission.outputs.title }}
-          CATEGORY: ${{ steps.submission.outputs.category }}
-          STORED: ${{ steps.crc32.outputs.stored }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-        run: python3 ./append_floppy "$TITLE" "$STORED" "$CATEGORY"
-
-      - name: Upload the image if it does not exist
-        if: steps.submission.outputs.is_floppy == 'true' && steps.crc32.outputs.state == 'new'
-        env:
-          FILENAME: ${{ steps.submission.outputs.filename }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-        run: python3 ./upload_image "$FILENAME" "MISC"
-
-      - name: Delete the Floppy Image and remove it from the repository
-        if: steps.submission.outputs.is_floppy == 'true'
-        env:
-          FILENAME: ${{ steps.submission.outputs.filename }}
-          TITLE: ${{ steps.submission.outputs.title }}
         run: |
-          git rm -f -- "$FILENAME"
+          DISKS=()
+          while IFS=$'\t' read -r STATE STORED TITLE CATEGORY; do
+            DISKS+=("$TITLE" "$STORED" "$CATEGORY")
+          done < "$RUNNER_TEMP/stored.tsv"
+          python3 ./append_floppy "${DISKS[@]}"
+
+      - name: Delete the floppy images from the repository
+        if: steps.submission.outputs.is_floppy == 'true'
+        run: |
+          cut -f 1 "$RUNNER_TEMP/disks.tsv" | xargs git rm -q -f --
           git add images_crc32.csv images.log
-          git commit -m "Add $TITLE"
-          git push
+          TITLES="$(cut -f 2 "$RUNNER_TEMP/disks.tsv")"
+          COUNT="$(wc -l < "$RUNNER_TEMP/disks.tsv" | tr -d ' ')"
+          if [ "$COUNT" -eq 1 ]; then
+            git commit -m "Add $TITLES"
+          else
+            git commit -m "Add $COUNT disks" -m "$TITLES"
+          fi
+          # main moves when another pull request is merged during this run.
+          for ATTEMPT in 1 2 3 4 5; do
+            if git pull --rebase && git push; then
+              exit 0
+            fi
+            sleep 2
+          done
+          exit 1

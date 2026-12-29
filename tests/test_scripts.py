@@ -10,6 +10,7 @@ import csv
 import importlib.util
 import io
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -124,7 +125,7 @@ class CalcCrc32Test(ScriptTest):
 
 class DatabaseTest(ScriptTest):
     def test_append_floppy(self):
-        letter = b'"Sabre";"0";"";"";"GAMES";"GAMES/S/SABRE.st"\r\n"Star";"0";"";"";"GAMES";"GAMES/S/STAR.st"\r\n'
+        letter = b'"sabre";"0";"";"";"GAMES";"GAMES/S/SABRE.st"\r\n"Star";"0";"";"";"GAMES";"GAMES/S/STAR.st"\r\n'
         recent = b'"Old";"0";"100";"";"DEMOS";"MISC/OLD.st"\r\n'
         self.s3 = FakeS3({"db/s.csv": letter, "db/_.csv": recent})
         code, _, _ = self.run_script("append_floppy", "Shogun", "SHOGUN.st", "GAMES")
@@ -133,15 +134,69 @@ class DatabaseTest(ScriptTest):
         self.assertEqual((self.s3.objects["db/s.csv.bak"], self.s3.objects["db/_.csv.bak"]), (letter, recent))
         rows = {key: list(csv.reader(io.StringIO(self.s3.objects[key].decode()), delimiter=";"))
                 for key in ("db/s.csv", "db/_.csv")}
-        self.assertEqual([row[0] for row in rows["db/s.csv"]], ["Sabre", "Shogun", "Star"])
+        self.assertEqual([row[0] for row in rows["db/s.csv"]], ["sabre", "Shogun", "Star"])
         self.assertEqual([row[0] for row in rows["db/_.csv"]], ["Shogun", "Old"])
         self.assertEqual(rows["db/s.csv"][1], rows["db/_.csv"][0])
-        self.assertEqual(rows["db/s.csv"][1][3:], ["", "GAMES", "MISC/SHOGUN.st"])
+        # The devices need the six fields, the quotes and the date in seconds.
+        self.assertRegex(self.s3.objects["db/s.csv"],
+                         rb'\r\n"Shogun";"0";"\d{10}";"";"GAMES";"MISC/SHOGUN.st"\r\n')
         self.assertIn(b'"Shogun";', self.read("images.log"))
 
-    def test_append_floppy_without_letter_file_writes_nothing(self):
-        self.s3 = FakeS3({"db/_.csv": b""})
-        code, _, _ = self.run_script("append_floppy", "Shogun", "SHOGUN.st", "GAMES")
+    def test_append_several_floppies(self):
+        self.s3 = FakeS3({"db/s.csv": b"", "db/a.csv": b"", "db/_.csv": b""})
+        code, _, _ = self.run_script("append_floppy", "Star", "STAR.st", "GAMES", "Alien", "ALIEN.st", "DEMOS",
+                                     "Shogun", "SHOGUN.st", "MUSIC")
+        self.assertEqual(code, 0)
+        # Each file is saved once, so its backup is the one from before the whole group.
+        self.assertEqual(sorted(self.s3.writes), sorted(key + end for key in ("db/s.csv", "db/a.csv", "db/_.csv")
+                                                        for end in ("", ".bak")))
+        fields = {key: [(row[0], row[4], row[5]) for row in csv.reader(io.StringIO(content.decode()), delimiter=";")]
+                  for key, content in self.s3.objects.items() if not key.endswith(".bak")}
+        star, alien, shogun = (("Star", "GAMES", "MISC/STAR.st"), ("Alien", "DEMOS", "MISC/ALIEN.st"),
+                               ("Shogun", "MUSIC", "MISC/SHOGUN.st"))
+        self.assertEqual(fields, {"db/s.csv": [shogun, star], "db/a.csv": [alien], "db/_.csv": [star, alien, shogun]})
+        self.assertEqual(self.read("images.log").count(b"\n"), 3)
+
+    def test_repeated_run_completes_what_is_missing(self):
+        disks = ("Star", "STAR.st", "GAMES", "Alien", "ALIEN.st", "DEMOS")
+        before = {"db/s.csv": b'"Sabre";"0";"";"";"GAMES";"S.st"\r\n', "db/a.csv": b"", "db/_.csv": b""}
+        self.s3 = FakeS3(before)
+        self.assertEqual(self.run_script("append_floppy", *disks)[0], 0)
+        complete, calls = self.s3.objects, len(self.s3.writes)
+        for failed in range(calls):
+            with self.subTest(failed_write=failed):
+                self.s3 = FakeS3(before)
+                save = self.s3.put_object
+
+                def put_object(**arguments):
+                    if len(self.s3.writes) == failed:
+                        raise OSError("no connection")
+                    save(**arguments)
+
+                self.s3.put_object = put_object
+                with self.assertRaises(OSError):
+                    self.run_script("append_floppy", *disks)
+                self.s3.put_object = save
+                self.assertEqual(self.run_script("append_floppy", *disks)[0], 0)
+                without_dates = [{key: re.sub(rb"\d{10}", b"date", content) for key, content in objects.items()}
+                                 for objects in (self.s3.objects, complete)]
+                self.assertEqual(*without_dates)
+        writes = len(self.s3.writes)
+        self.assertEqual(self.run_script("append_floppy", *disks)[0], 0)
+        self.assertEqual(len(self.s3.writes), writes)
+
+    def test_only_an_equal_entry_is_skipped(self):
+        self.s3 = FakeS3({"db/s.csv": b"", "db/_.csv": b""})
+        first = ("Star", "STAR.st", "GAMES")
+        for disk in (first, ("Star 2", "STAR.st", "GAMES"), ("Star", "OTHER.st", "GAMES"),
+                     ("Star", "STAR.st", "DEMOS"), first):
+            self.assertEqual(self.run_script("append_floppy", *disk)[0], 0)
+        for key in ("db/s.csv", "db/_.csv"):
+            self.assertEqual(self.s3.objects[key].count(b"\r\n"), 4)
+
+    def test_append_floppy_with_a_missing_file_writes_nothing(self):
+        self.s3 = FakeS3({"db/s.csv": b"", "db/_.csv": b""})
+        code, _, _ = self.run_script("append_floppy", "Shogun", "SHOGUN.st", "GAMES", "Alien", "ALIEN.st", "DEMOS")
         self.assertEqual((code, self.s3.writes), (1, []))
 
     def test_upload_image(self):
@@ -163,16 +218,38 @@ class ValidateSubmissionTest(ScriptTest):
         return self.validate_body(body)
 
     def validate_body(self, body):
+        """Returns the exit code, the output for the workflow and the disks."""
         self.write("output", b"")
-        code, _, _ = self.run_script("validate_submission", env={"PR_BODY": body, "GITHUB_OUTPUT": "output"})
-        return code, self.read("output").decode()
+        self.write("disks", b"")
+        code, _, _ = self.run_script("validate_submission",
+                                     env={"PR_BODY": body, "GITHUB_OUTPUT": "output", "DISKS_FILE": "disks"})
+        return code, self.read("output").decode(), self.read("disks").decode()
 
     def test_valid(self):
         self.write("NEW.st", b"new")
-        self.assertEqual(self.validate(), (0, "is_floppy=true\nfilename=NEW.st\ntitle=New Game\ncategory=GAMES\n"))
+        self.assertEqual(self.validate(), (0, "is_floppy=true\n", "NEW.st\tNew Game\tGAMES\n"))
+
+    def test_several_disks(self):
+        self.write("ONE.st", b"1")
+        self.write("TWO.st", b"2")
+        one, two = "Filename: ONE.st\nName: One\nCategory: GAMES\n", "Filename: TWO.st\nName: Two\nCategory: DEMOS\n"
+        self.assertEqual(self.validate_body(one + "Text\n" + two),
+                         (0, "is_floppy=true\n", "ONE.st\tOne\tGAMES\nTWO.st\tTwo\tDEMOS\n"))
+        for body in (one + two.replace("TWO.st", "NONE.st"), one + "Name: Two\nCategory: DEMOS\n",
+                     "Filename: ONE.st\nName: One\n" + two, one + two.replace("DEMOS", ""), one + one,
+                     one + two.replace("TWO.st", "one.ST")):
+            with self.subTest(body=body):
+                self.assertEqual(self.validate_body(body), (1, "", ""))
+
+    def test_messages_say_which_disk(self):
+        one, two = "Filename: ONE.st\nName: One\nCategory: GAMES\n", "Filename: one.ST\nName: Two\nCategory: DEMOS\n"
+        for body, text in ((one + two, "one.ST"), (one + two.replace("DEMOS", "demos"), "Disk 2:")):
+            with self.subTest(text):
+                _, out, _ = self.run_script("validate_submission", env={"PR_BODY": body})
+                self.assertIn(text, out)
 
     def test_not_a_submission(self):
-        self.assertEqual(self.validate_body("Only text"), (0, "is_floppy=false\n"))
+        self.assertEqual(self.validate_body("Only text"), (0, "is_floppy=false\n", ""))
 
     def test_refused(self):
         self.write("NEW.st", b"new")
@@ -183,7 +260,7 @@ class ValidateSubmissionTest(ScriptTest):
         cases += [(key, value) for key in ("Filename", "Name", "Category") for value in ("$(id)", "`id`", 'A";id;"', "A|id")]
         for key, value in cases:
             with self.subTest(key=key, value=value):
-                self.assertEqual(self.validate(**{key: value}), (1, ""))
+                self.assertEqual(self.validate(**{key: value}), (1, "", ""))
 
 
 if __name__ == "__main__":
