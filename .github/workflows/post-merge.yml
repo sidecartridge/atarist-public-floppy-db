@@ -48,7 +48,7 @@ jobs:
         run: |
           PARENT_COUNT=$(git show -s --format=%P HEAD | wc -w)
           echo "Parent count: $PARENT_COUNT"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ "$PARENT_COUNT" -gt 1 ]; then
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ] || [ "$PARENT_COUNT" -gt 1 ]; then
             echo "is_merge=true" >> $GITHUB_OUTPUT
           else
             echo "is_merge=false" >> $GITHUB_OUTPUT
@@ -62,10 +62,12 @@ jobs:
         if: steps.check_merge.outputs.is_merge == 'true'
         id: get_pr
         uses: actions/github-script@v6
+        env:
+          MANUAL_PR: ${{ github.event.inputs.pr_number }}
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
           script: |
-            const manualPr = '${{ github.event.inputs.pr_number }}';
+            const manualPr = process.env.MANUAL_PR;
             let prs;
             if (manualPr) {
               const one = await github.rest.pulls.get({
@@ -75,7 +77,7 @@ jobs:
               });
               prs = { data: [one.data] };
             } else {
-              const commit_sha = '${{ github.sha }}';
+              const commit_sha = context.sha;
               prs = await github.rest.repos.listPullRequestsAssociatedWithCommit({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
@@ -92,73 +94,65 @@ jobs:
               core.setOutput('pr_body', '');
             }
 
-      - name: Parse Pull Request Description
+      # Text from the pull request reaches the scripts only through environment variables,
+      # never inside a "run" or "script" block.
+      - name: Check the fields and the image file
         if: steps.get_pr.outputs.pr_number != ''
-        uses: actions/github-script@v6
-        id: parse_pr
-        with:
-          script: |
-            const prBody = process.env.PR_BODY || '';
-
-            const filenameMatch = prBody.match(/^Filename:\s*(.+)$/m);
-            const nameMatch = prBody.match(/^Name:\s*(.+)$/m);
-            const categoryMatch = prBody.match(/^Category:\s*(.+)$/m);
-
-            const present = [filenameMatch, nameMatch, categoryMatch].filter(Boolean).length;
-            if (present === 0) {
-              // Not a floppy submission (e.g. a maintenance PR). Skip processing.
-              core.setOutput('is_floppy', 'false');
-              return;
-            }
-            if (present < 3) {
-              throw new Error('Incomplete floppy submission: Filename, Name and Category are all required.');
-            }
-
-            core.setOutput('is_floppy', 'true');
-            core.setOutput('filename', filenameMatch[1].trim());
-            core.setOutput('title', nameMatch[1].trim());
-            core.setOutput('category', categoryMatch[1].trim());
+        id: submission
         env:
-            PR_BODY: ${{ steps.get_pr.outputs.pr_body }}
+          PR_BODY: ${{ steps.get_pr.outputs.pr_body }}
+        run: python3 ./validate_submission
 
-      - name: Ensure Scripts are Executable
-        if: steps.parse_pr.outputs.is_floppy == 'true'
+      - name: Check that only the image was added
+        if: steps.submission.outputs.is_floppy == 'true' && github.event_name == 'push'
+        env:
+          FILENAME: ${{ steps.submission.outputs.filename }}
         run: |
-          chmod +x ./append_floppy ./calc_crc32 ./upload_image
-            
+          CHANGED="$(git diff --name-status --no-renames HEAD^1 HEAD)"
+          if [ "$CHANGED" != "$(printf 'A\t%s' "$FILENAME")" ]; then
+            echo "Error: a floppy submission must add the image file and change nothing else."
+            exit 1
+          fi
+
       - name: Calculate CRC32 of the floppy image
-        if: steps.parse_pr.outputs.is_floppy == 'true'
-        id: calculate_crc32
-        run: |
-          # Run the CRC32 calculation and capture the output
-          crc32_value=$(./calc_crc32 "${{ steps.parse_pr.outputs.filename }}")
-      
-          # Save the CRC32 value to an environment variable for further use
-          echo "crc32_value=$crc32_value" >> $GITHUB_ENV
-        
-    
-      - name: Update the database
-        if: steps.parse_pr.outputs.is_floppy == 'true'
-        run: |
-          ./append_floppy "${{ steps.parse_pr.outputs.title }}" "${{ env.crc32_value }}" "${{ steps.parse_pr.outputs.category }}"
+        if: steps.submission.outputs.is_floppy == 'true'
+        id: crc32
         env:
+          FILENAME: ${{ steps.submission.outputs.filename }}
+        run: |
+          # The name of the stored image: this file, or the one already stored with the same content.
+          STORED="$(python3 ./calc_crc32 "$FILENAME")"
+          if ! [[ "$STORED" =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*$ ]]; then
+            echo "Error: unexpected name in images_crc32.csv."
+            exit 1
+          fi
+          echo "stored=$STORED" >> "$GITHUB_OUTPUT"
+
+      - name: Update the database
+        if: steps.submission.outputs.is_floppy == 'true'
+        env:
+          TITLE: ${{ steps.submission.outputs.title }}
+          CATEGORY: ${{ steps.submission.outputs.category }}
+          STORED: ${{ steps.crc32.outputs.stored }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+        run: python3 ./append_floppy "$TITLE" "$STORED" "$CATEGORY"
 
       - name: Upload the image if it does not exist
-        if: (steps.parse_pr.outputs.is_floppy == 'true') && (env.crc32_value == steps.parse_pr.outputs.filename)
-        run: |
-          ./upload_image "${{ steps.parse_pr.outputs.filename }}" "MISC"
+        if: steps.submission.outputs.is_floppy == 'true' && steps.crc32.outputs.stored == steps.submission.outputs.filename
         env:
+          FILENAME: ${{ steps.submission.outputs.filename }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
           AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-  
+        run: python3 ./upload_image "$FILENAME" "MISC"
+
       - name: Delete the Floppy Image and remove it from the repository
-        if: steps.parse_pr.outputs.is_floppy == 'true'
+        if: steps.submission.outputs.is_floppy == 'true'
+        env:
+          FILENAME: ${{ steps.submission.outputs.filename }}
+          TITLE: ${{ steps.submission.outputs.title }}
         run: |
-            rm "${{ steps.parse_pr.outputs.filename }}"
-            git rm "${{ steps.parse_pr.outputs.filename }}"
-            git add images_crc32.csv
-            git add images.log
-            git commit -m "Add ${{steps.parse_pr.outputs.title}}"
-            git push
+          git rm -f -- "$FILENAME"
+          git add images_crc32.csv images.log
+          git commit -m "Add $TITLE"
+          git push
