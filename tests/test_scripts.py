@@ -157,6 +157,26 @@ class DatabaseTest(ScriptTest):
         self.assertEqual(fields, {"db/s.csv": [shogun, star], "db/a.csv": [alien], "db/_.csv": [star, alien, shogun]})
         self.assertEqual(self.read("images.log").count(b"\n"), 3)
 
+    def test_whats_new_keeps_the_newest_300(self):
+        def rows(numbers):
+            return "".join(f'"Star {n}";"0";"{1700000000 + n}";"";"GAMES";"MISC/{n}.st"\r\n' for n in numbers).encode()
+
+        undated = b'"Undated";"0";"";"";"GAMES";"MISC/U.st"\r\n'
+        for stored, kept in ((297, 297), (298, 298), (299, 298), (310, 298)):
+            with self.subTest(stored=stored):
+                letter = rows(range(stored)) + undated
+                whatsnew = undated + rows(reversed(range(stored)))
+                self.s3 = FakeS3({"db/s.csv": letter, "db/_.csv": whatsnew})
+                code, _, _ = self.run_script("append_floppy", "Sun", "SUN.st", "GAMES", "Sea", "SEA.st", "GAMES")
+                self.assertEqual(code, 0)
+                titles = [row[0] for row in csv.reader(io.StringIO(self.s3.objects["db/_.csv"].decode()), delimiter=";")]
+                # The row without a date is the last, and stays only while there is room.
+                self.assertEqual(titles, ["Sun", "Sea"] + [f"Star {n}" for n in range(stored - 1, stored - 1 - kept, -1)]
+                                 + ["Undated"] * (stored == 297))
+                self.assertEqual(self.s3.objects["db/_.csv.bak"], whatsnew)
+                # The other lists have no limit.
+                self.assertEqual(self.s3.objects["db/s.csv"].count(b"\r\n"), stored + 3)
+
     def test_repeated_run_completes_what_is_missing(self):
         disks = ("Star", "STAR.st", "GAMES", "Alien", "ALIEN.st", "DEMOS")
         before = {"db/s.csv": b'"Sabre";"0";"";"";"GAMES";"S.st"\r\n', "db/a.csv": b"", "db/_.csv": b""}

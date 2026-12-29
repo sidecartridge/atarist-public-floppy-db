@@ -26,7 +26,7 @@ Category: A single word describing the category. Recommended values are `DEMOS`,
 
 - **Fill Out the Fields**:
   - Please fill out the **Name** and **Category** fields above. The texts are there as placeholders.
-  - The **Name** should be the title of the game, must be unique, and should not contain any special characters. It will be used as the name to sort and index in the database.
+  - The **Name** should be the title of the game, must be unique, and should not contain any special characters. It will be used as the name to sort and index in the database. Put the important part first: newer apps show only the first 40 characters.
   - The **Filename** should be the name of the Floppy image file. Please match the case exactly.
   - The **Description** should be a brief summary of the program. It's optional.
   - The **Category** should be an uppercase single word describing the category of the floppy image. Recommended values are `DEMOS`, `GRAPHICS`, `MUSIC`,  `GAMES`, `INTROS`, `HOMEBREW_GAMES` and `AI_GAMES` (games created mostly with AI tools; use `HOMEBREW_GAMES` for other new homebrew games). But another descriptive type can be used.
