@@ -1,0 +1,78 @@
+name: Submit a disk
+description: Propose a floppy image for the Atari ST Public Floppy Database.
+labels: ["disk"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Write the name of the game or demo as the title, above.** It is the name that people will see in the database.
+
+        Thank you for sharing your work. We test every disk on an emulated Atari ST and STE before we publish it, and we answer here.
+
+        **This page is public.** Everyone can see what you write and the files you attach, from the moment you send it.
+        For a set of several disks, one form is enough: tell us at the end.
+
+        If you prefer not to post here, or you have several games to send, [use email](https://docs.sidecartridge.com/sidecartridge-multidevice/publicfloppydb/#how-to-contribute).
+  - type: input
+    id: author
+    attributes:
+      label: Author or group
+      description: Who made it. We use this name for the credit.
+    validations:
+      required: true
+  - type: dropdown
+    id: category
+    attributes:
+      label: Category
+      description: AI_GAMES is for games made mostly with AI tools. Choose HOMEBREW_GAMES for other new games.
+      options:
+        - HOMEBREW_GAMES
+        - AI_GAMES
+        - GAMES
+        - DEMOS
+        - INTROS
+        - MUSIC
+        - GRAPHICS
+    validations:
+      required: true
+  - type: dropdown
+    id: machine
+    attributes:
+      label: Computer
+      description: Where it works.
+      options:
+        - ST and STE
+        - ST only
+        - STE only
+        - TT or Falcon
+        - I am not sure
+    validations:
+      required: true
+  - type: input
+    id: link
+    attributes:
+      label: Link to the disk
+      description: Best option. The page where you publish it, such as itch.io or your own site. If you have no page, attach a .zip in the next field.
+      placeholder: https://
+  - type: textarea
+    id: file
+    attributes:
+      label: Or attach the disk
+      description: Drag a .zip with the .st image into this box. GitHub does not take .st files. Files attached here are public at once.
+  - type: input
+    id: description
+    attributes:
+      label: Short description
+      description: One line about the game or the demo.
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything we should know?
+      description: How to start it, how much memory it needs, whether it saves to the disk, several disks, or whether it replaces an earlier version.
+  - type: checkboxes
+    id: permission
+    attributes:
+      label: Permission
+      options:
+        - label: I made this, or I have the author's permission to publish it in the public database and in SidecarTridge apps.
+          required: true

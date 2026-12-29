@@ -16,13 +16,16 @@ All the floppies added through the pull requests will be added to the database a
 
 ## How to contribute
 
-If you have a Floppy Image that is not listed here, you can contribute to the database by submitting a pull request with the following information:
+Did you make a game, a demo or a music disk for the Atari ST? Send it to us:
 
-- Name of the Floppy
-- Description
-- Type: can only be `CRACKTROS`, `DEMOS`, `HOMEBREW`,  `INTROS`.
+- **With a GitHub account:** fill in the [Submit a disk](https://github.com/sidecartridge/atarist-public-floppy-db/issues/new?template=submit-a-disk.yml) form.
+- **Without a GitHub account:** send it by email. You can send several disks in one email. [How to do it](https://docs.sidecartridge.com/sidecartridge-multidevice/publicfloppydb/#how-to-contribute).
 
-**You must include the Floppy Image file in the pull request in .ST format.** The file must be in a single file. If the floppy has more than one disk, you must create a separate pull request for each disk.
+Send only disks that you made, or that you have the author's permission to publish.
+
+The category is one of these: `HOMEBREW_GAMES`, `AI_GAMES` (games made mostly with AI tools), `GAMES`, `DEMOS`, `INTROS`, `MUSIC` or `GRAPHICS`.
+
+If you know Git, you can also open a pull request yourself, as explained below. It must add one `.ST` file and change nothing else. If there is more than one disk, create a pull request for each one.
 
 ## How to create a Pull Request (PR) from the GitHub website
 
@@ -44,9 +47,9 @@ First, you need to have a GitHub account. If you don't have one, you can create 
 
 8. On the next page, **edit the description in the following fields**:
     - Filename: Enter the exact filename of the Floppy image file you uploaded. Please match the case and extension of the file. Only .ST files are allowed.
-    - Name: Enter the name of the Flopy Image in human readable format. It must be short and descriptive.
+    - Name: Enter the name of the Floppy Image in human readable format. It must be short and descriptive.
     - Description: Enter a brief description of the Floppy Image.
-    - Type: Enter the type of the Floppy Image. Recommended values are `DEMOS`, `GRAPHICS`, `MUSIC`,  `GAMES`, `INTROS`, `HOMEBREW_GAMES` and `AI_GAMES` (games created mostly with AI tools; use `HOMEBREW_GAMES` for other new homebrew games). But another descriptive type can be used. Uppercase, please.
+    - Category: Enter one of the categories above, in uppercase.
 
 9. Click on the "Create pull request" button.
 
